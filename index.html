@@ -213,7 +213,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 
 <script>
-// --- CONFIGURATION ---
 const firebaseConfig = {
   apiKey: "AIzaSyAhDzJnUnVFQRlojHZaWp00IgrPsfbmkKo",
   authDomain: "bucket-asmr-premium.firebaseapp.com",
@@ -224,7 +223,6 @@ firebase.initializeApp(firebaseConfig);
 const connectionsRef = firebase.database().ref('online_users');
 let presenceRef = null, liveInterval = null;
 
-// --- WAKE LOCK ---
 let wakeLock = null;
 async function requestWakeLock() {
   try {
@@ -232,25 +230,6 @@ async function requestWakeLock() {
       wakeLock = await navigator.wakeLock.request('screen');
     }
   } catch (err) {}
-}
-
-document.addEventListener('visibilitychange', async () => {
-  if (wakeLock !== null && document.visibilityState === 'visible') { await requestWakeLock(); }
-});
-
-function updateConnections() {
-    if (!presenceRef) {
-        presenceRef = connectionsRef.push(true);
-        presenceRef.onDisconnect().remove();
-    }
-    const fetchCount = () => {
-        connectionsRef.once('value', snap => {
-            document.getElementById('online-count').innerText = snap.numChildren() || 1;
-        });
-    };
-    fetchCount();
-    if(liveInterval) clearInterval(liveInterval);
-    liveInterval = setInterval(fetchCount, 60000); 
 }
 
 const sounds = [
@@ -289,17 +268,18 @@ function checkPass() {
 
 document.getElementById('pass-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') checkPass(); });
 
-function switchTab(event, tabId) {
-    document.querySelectorAll('.help-section').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById(tabId).classList.add('active');
-    event.currentTarget.classList.add('active');
-}
-
-function showHelp() { document.getElementById('welcomeModal').style.display = 'flex'; }
-
 const grid = document.getElementById('soundGrid');
 const favDropdown = document.getElementById('favDropdown');
+
+// Функция загрузки аудио (теперь выделена отдельно для надежности)
+function loadAudio(el) {
+  if (!el.loaded) {
+    el.audio.src = `https://raw.githubusercontent.com/bucketasmr/sounds/main/${el.fileName}`;
+    el.audio.load();
+    el.loaded = true;
+    el.btn.classList.add('ready');
+  }
+}
 
 sounds.forEach((s, idx) => {
   const btn = document.createElement('button');
@@ -315,12 +295,7 @@ sounds.forEach((s, idx) => {
   const state = { audio, btn, active: false, muted: false, fileName: s.file, color: s.color, loaded: false, isFav: false, fadeInterval: null };
 
   btn.onclick = () => {
-    if (!state.loaded) {
-        state.audio.src = `https://raw.githubusercontent.com/bucketasmr/sounds/main/${state.fileName}`;
-        state.audio.load();
-        state.loaded = true;
-        btn.classList.add('ready');
-    }
+    loadAudio(state);
     state.active ? fadeOut(state) : fadeIn(state);
   };
 
@@ -336,7 +311,6 @@ sounds.forEach((s, idx) => {
   };
   audioElements.push(state);
 
-  // Создаем элемент в выпадающем списке избранного
   const favItem = document.createElement('div');
   favItem.className = 'fav-item';
   favItem.innerHTML = `<input type="checkbox" id="check-${idx}"><label for="check-${idx}">${s.name['en']}</label>`;
@@ -354,7 +328,13 @@ function fadeIn(el) {
   if(el.fadeInterval) clearInterval(el.fadeInterval);
   el.active = true; el.btn.classList.add('active');
   el.btn.style.backgroundColor = el.color + "44";
-  el.audio.volume = 0; el.audio.play().catch(()=>{});
+  el.audio.volume = 0;
+  
+  // Принудительно запускаем play, даже если звук еще грузится
+  el.audio.play().catch(e => {
+      console.log("Audio play deferred until loaded");
+  });
+
   let v = 0;
   el.fadeInterval = setInterval(() => {
     if (v < 0.6 && !el.muted) { v += 0.05; el.audio.volume = Math.min(v, 0.6); } 
@@ -372,34 +352,13 @@ function fadeOut(el) {
   }, 50);
 }
 
-function updateUI() {
-  const t = uiTL[langOrder[langIdx]];
-  document.getElementById('title').innerText = t.title;
-  document.querySelectorAll('.lang-switcher-btn').forEach(btn => btn.innerText = t.code);
-  document.getElementById('randomBtn').innerText = randomActive ? t.pause : t.play;
-  document.getElementById('repairBtn').innerText = t.repair;
-  document.getElementById('sleepBtn').innerText = `${t.sleep}: ${sleepMode ? 'ON' : 'OFF'}`;
-  let speedKey = (currentSpeedValue === 22) ? 'fast' : (currentSpeedValue === 52) ? 'slow' : 'medium';
-  document.getElementById('speedTrigger').innerText = t.speeds[speedKey];
-  document.getElementById('spFast').innerText = t.speeds.fast;
-  document.getElementById('spMed').innerText = t.speeds.medium;
-  document.getElementById('spSlow').innerText = t.speeds.slow;
-
-  document.getElementById('tabTitleFeatures').innerText = t.tabFeatures;
-  document.getElementById('tabTitleGuide').innerText = t.tabGuide;
-  document.getElementById('featuresList').innerHTML = t.features.map(item => `<li>${item}</li>`).join('');
-  document.getElementById('guideList').innerHTML = t.guide.map(item => `<li>${item}</li>`).join('');
-
-  audioElements.forEach((el, i) => {
-      const name = sounds[i].name[langOrder[langIdx]];
-      el.btn.querySelector('span').innerText = name;
-      favDropdown.querySelectorAll('label')[i].innerText = name;
-  });
-}
-
 document.getElementById('randomBtn').onclick = () => {
   randomActive = !randomActive;
   if (randomActive) { 
+    // Если включен режим Favorite, сразу прогружаем выбранные звуки
+    const favs = audioElements.filter(el => el.isFav);
+    if(favs.length > 0) favs.forEach(el => loadAudio(el));
+    
     runRandom(); 
   } else { 
     clearTimeout(nextCycleTimeout);
@@ -418,31 +377,74 @@ document.getElementById('randomBtn').onclick = () => {
 function runRandom() {
   if (!randomActive) return;
 
-  // Фильтруем: сначала проверяем избранное
+  // 1. Пытаемся взять из Избранного
   let pool = audioElements.filter(el => el.isFav && !el.muted);
   
-  // Если в избранном ничего нет, берем все загруженные звуки (старое поведение)
+  // 2. Если ничего не в избранном, берем все
   if (pool.length === 0) {
-      pool = audioElements.filter(el => el.loaded && !el.muted);
+      pool = audioElements.filter(el => !el.muted);
   }
 
-  if (pool.length === 0) { 
-    const unloaded = audioElements.filter(el => !el.loaded);
-    if (unloaded.length > 0) {
-        audioElements.forEach(el => { if(!el.loaded) el.btn.click(); });
-        nextCycleTimeout = setTimeout(runRandom, 2000);
-        return;
-    }
-    nextCycleTimeout = setTimeout(runRandom, currentSpeedValue * 1000);
-    return;
+  // 3. ПРОВЕРКА ЗАГРУЗКИ: Если в пуле есть незагруженные звуки — грузим их и ждем
+  const unloadedInPool = pool.filter(el => !el.loaded);
+  if (unloadedInPool.length > 0) {
+      unloadedInPool.forEach(el => loadAudio(el));
+      // Ждем 1.5 секунды, пока начнется загрузка, и пробуем цикл заново
+      nextCycleTimeout = setTimeout(runRandom, 1500);
+      return;
   }
+
+  // 4. Основная логика переключения
   const count = Math.floor(Math.random() * 2) + 1;
   const toPlay = pool.sort(() => 0.5 - Math.random()).slice(0, count);
+  
   audioElements.forEach(el => {
-    if (toPlay.includes(el)) { if(!el.active) fadeIn(el); } 
-    else { if(el.active) fadeOut(el); }
+    if (toPlay.includes(el)) { 
+        if(!el.active) fadeIn(el); 
+    } else { 
+        if(el.active) fadeOut(el); 
+    }
   });
+
   nextCycleTimeout = setTimeout(runRandom, currentSpeedValue * 1000);
+}
+
+function updateUI() {
+  const t = uiTL[langOrder[langIdx]];
+  document.getElementById('title').innerText = t.title;
+  document.querySelectorAll('.lang-switcher-btn').forEach(btn => btn.innerText = t.code);
+  document.getElementById('randomBtn').innerText = randomActive ? t.pause : t.play;
+  document.getElementById('repairBtn').innerText = t.repair;
+  document.getElementById('sleepBtn').innerText = `${t.sleep}: ${sleepMode ? 'ON' : 'OFF'}`;
+  let speedKey = (currentSpeedValue === 22) ? 'fast' : (currentSpeedValue === 52) ? 'slow' : 'medium';
+  document.getElementById('speedTrigger').innerText = t.speeds[speedKey];
+  document.getElementById('spFast').innerText = t.speeds.fast;
+  document.getElementById('spMed').innerText = t.speeds.medium;
+  document.getElementById('spSlow').innerText = t.speeds.slow;
+  document.getElementById('tabTitleFeatures').innerText = t.tabFeatures;
+  document.getElementById('tabTitleGuide').innerText = t.tabGuide;
+  document.getElementById('featuresList').innerHTML = t.features.map(item => `<li>${item}</li>`).join('');
+  document.getElementById('guideList').innerHTML = t.guide.map(item => `<li>${item}</li>`).join('');
+  audioElements.forEach((el, i) => {
+      const name = sounds[i].name[langOrder[langIdx]];
+      el.btn.querySelector('span').innerText = name;
+      favDropdown.querySelectorAll('label')[i].innerText = name;
+  });
+}
+
+function updateConnections() {
+    if (!presenceRef) {
+        presenceRef = connectionsRef.push(true);
+        presenceRef.onDisconnect().remove();
+    }
+    const fetchCount = () => {
+        connectionsRef.once('value', snap => {
+            document.getElementById('online-count').innerText = snap.numChildren() || 1;
+        });
+    };
+    fetchCount();
+    if(liveInterval) clearInterval(liveInterval);
+    liveInterval = setInterval(fetchCount, 60000); 
 }
 
 function setSpeed(v, label) {
@@ -452,30 +454,12 @@ function setSpeed(v, label) {
     if(randomActive) { clearTimeout(nextCycleTimeout); runRandom(); }
 }
 
-// Управление выпадающими списками
-document.getElementById('speedTrigger').onclick = (e) => {
-    e.stopPropagation();
-    favDropdown.classList.remove('open');
-    document.getElementById('speedDropdown').classList.toggle('open');
-};
-
-document.getElementById('favBtn').onclick = (e) => {
-    e.stopPropagation();
-    document.getElementById('speedDropdown').classList.remove('open');
-    favDropdown.classList.toggle('open');
-};
-
-document.addEventListener('click', () => {
-    document.getElementById('speedDropdown').classList.remove('open');
-    favDropdown.classList.remove('open');
-});
-
+document.getElementById('speedTrigger').onclick = (e) => { e.stopPropagation(); favDropdown.classList.remove('open'); document.getElementById('speedDropdown').classList.toggle('open'); };
+document.getElementById('favBtn').onclick = (e) => { e.stopPropagation(); document.getElementById('speedDropdown').classList.remove('open'); favDropdown.classList.toggle('open'); };
+document.addEventListener('click', () => { document.getElementById('speedDropdown').classList.remove('open'); favDropdown.classList.remove('open'); });
 document.getElementById('repairBtn').onclick = () => location.reload();
 document.getElementById('closeWelcome').onclick = () => { document.getElementById('welcomeModal').style.display = 'none'; };
-
-document.querySelectorAll('.lang-switcher-btn').forEach(btn => {
-    btn.onclick = (e) => { e.stopPropagation(); langIdx = (langIdx + 1) % 4; updateUI(); };
-});
+document.querySelectorAll('.lang-switcher-btn').forEach(btn => { btn.onclick = (e) => { e.stopPropagation(); langIdx = (langIdx + 1) % 4; updateUI(); }; });
 
 document.getElementById('sleepBtn').onclick = () => {
     sleepMode = !sleepMode;
@@ -513,6 +497,13 @@ function draw() {
 }
 draw();
 updateUI();
+function switchTab(event, tabId) {
+    document.querySelectorAll('.help-section').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    event.currentTarget.classList.add('active');
+}
+function showHelp() { document.getElementById('welcomeModal').style.display = 'flex'; }
 </script>
 </body>
 </html>
